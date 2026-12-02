@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any, Optional
-
-from psycopg2 import sql
 
 from dads.connectors.base import DadsConnector
 from dads.services.formatting import assemble_filtered_system_result
@@ -82,6 +81,7 @@ class SqliteConnector(DadsConnector):
 
     def __init__(self, path: str | Path) -> None:
         self._path = str(path)
+        self._lock = threading.RLock()
         self.connection: Optional[sqlite3.Connection] = None
         self.connect()
 
@@ -113,13 +113,23 @@ class SqliteConnector(DadsConnector):
                 f"Unsupported schema_version {version[0]!r} in {resolved} "
                 f"(expected {EXPECTED_SCHEMA_VERSION!r})"
             )
+        self._columns = frozenset(
+            row[1]
+            for table in (
+                "functions_dim_1_nf",
+                "families_dim_1_nf",
+                "graphs_dim_1_nf",
+            )
+            for row in self.connection.execute(f"PRAGMA table_info({table})")
+        )
         print(f"Connected to DADS SQLite: {resolved}")
 
     def is_connection_active(self) -> bool:
         try:
-            if self.connection is None:
-                return False
-            self.connection.execute("SELECT 1")
+            with self._lock:
+                if self.connection is None:
+                    return False
+                self.connection.execute("SELECT 1")
             return True
         except sqlite3.Error:
             return False
@@ -185,16 +195,15 @@ class SqliteConnector(DadsConnector):
         params: Optional[list[Any] | tuple[Any, ...]] = None,
         fetch: str = "all",
     ) -> Any:
-        if not self.is_connection_active():
-            self.connect()
-        if params is None:
-            params = []
-        cursor = self.connection.execute(query, params)
-        if fetch == "all":
-            return self._rows_to_dicts(cursor, cursor.fetchall())
-        if fetch == "one":
+        if fetch not in ("all", "one"):
+            raise ValueError(f"Unknown fetch mode: {fetch}")
+        with self._lock:
+            if not self.is_connection_active():
+                self.connect()
+            cursor = self.connection.execute(query, params or [])
+            if fetch == "all":
+                return self._rows_to_dicts(cursor, cursor.fetchall())
             return self._row_to_dict(cursor, cursor.fetchone())
-        raise ValueError(f"Unknown fetch mode: {fetch}")
 
     def construct_label(self, data: dict[str, Any]) -> str:
         return construct_label(data)
@@ -345,11 +354,7 @@ class SqliteConnector(DadsConnector):
         return [self._decode_function_fields(row) for row in rows]
 
     def _where_fragment(self, where_sql: Any) -> str:
-        if where_sql is None or where_sql == "" or where_sql == sql.SQL(""):
-            return ""
-        if isinstance(where_sql, sql.Composed):
-            return where_sql.as_string(self.connection)  # type: ignore[arg-type]
-        return str(where_sql)
+        return where_sql or ""
 
     def get_statistics(self, filters: dict[str, Any]) -> Any:
         where_sql, params = self.build_where_text(filters)
@@ -404,6 +409,8 @@ class SqliteConnector(DadsConnector):
             column = "is_chebyshev"
         elif fil == "is_Newton":
             column = "is_newton"
+        if column not in self._columns:
+            raise ValueError(f"Unknown filter: {fil!r}")
         if column in FUNCTION_PREFIX_COLUMNS:
             return f"f.{column}"
         return column
@@ -414,11 +421,9 @@ class SqliteConnector(DadsConnector):
     def apply_filter_logic(
         self, fil: str, values: Any, conditions: list[str]
     ) -> Any:
-        ident = self._qualified_column(fil)
-
         if fil == "model_label":
             conditions.append(
-                "(f.base_field_degree || '.' || TRIM(f.sigma_one) || '.' || "
+                "('1.' || TRIM(f.sigma_one) || '.' || "
                 "TRIM(f.sigma_two) || '.' || TRIM(CAST(f.ordinal AS TEXT))) "
                 "LIKE ?"
             )
@@ -439,6 +444,8 @@ class SqliteConnector(DadsConnector):
                 f"WHERE CAST(fam.value AS INTEGER) IN ({placeholders}))"
             )
             return family_ids
+
+        ident = self._qualified_column(fil)
 
         if isinstance(values, list):
             placeholders = ", ".join("?" * len(values))
@@ -475,7 +482,7 @@ class SqliteConnector(DadsConnector):
                 active_filters[key] = value
 
         if not active_filters:
-            return sql.SQL(""), []
+            return "", []
 
         conditions: list[str] = []
         params: list[Any] = []
