@@ -140,3 +140,17 @@ def test_degree_search(tiny_sqlite_path):
     results, count = connector.get_filtered_systems({"degree": [2]})
     assert count == 1
     assert len(results) == 1
+
+
+def test_unknown_filter_rejected(tiny_sqlite_path):
+    connector = SqliteConnector(tiny_sqlite_path)
+    with pytest.raises(ValueError, match="Unknown filter"):
+        connector.build_where_text({"1=1 OR f.degree": [99]})
+
+
+def test_model_label_search_matches_postgres_prefix(tiny_sqlite_path):
+    connector = SqliteConnector(tiny_sqlite_path)
+    results, count = connector.get_filtered_systems({"model_label": "1.abc.def.1"})
+    assert count == 1
+    assert len(results) == 1
+    assert results[0][-1] == 99

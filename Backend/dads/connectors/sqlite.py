@@ -125,6 +125,7 @@ class SqliteConnector(DadsConnector):
         print(f"Connected to DADS SQLite: {resolved}")
 
     def is_connection_active(self) -> bool:
+        """Return whether the database connection can run a simple query."""
         try:
             with self._lock:
                 if self.connection is None:
@@ -195,6 +196,7 @@ class SqliteConnector(DadsConnector):
         params: Optional[list[Any] | tuple[Any, ...]] = None,
         fetch: str = "all",
     ) -> Any:
+        """Execute a parameterized query (thread-safe for the shared connection)."""
         if fetch not in ("all", "one"):
             raise ValueError(f"Unknown fetch mode: {fetch}")
         with self._lock:
@@ -209,6 +211,7 @@ class SqliteConnector(DadsConnector):
         return construct_label(data)
 
     def get_rational_periodic_data(self, function_id: Any) -> list[dict[str, Any]]:
+        """Return rational preperiodic point rows for a system."""
         query = """
             SELECT * FROM rational_preperiodic_dim_1_nf
             WHERE function_id = ?
@@ -222,6 +225,7 @@ class SqliteConnector(DadsConnector):
         return rows
 
     def get_graph_metadata(self, graph_id: Any) -> dict[str, Any]:
+        """Return summary metadata for a graph id."""
         query = """
             SELECT cardinality, periodic_cycles, preperiodic_components, max_tail
             FROM graphs_dim_1_nf
@@ -234,6 +238,7 @@ class SqliteConnector(DadsConnector):
         return result
 
     def get_label(self, function_id: Any) -> Optional[str]:
+        """Return the display label string for a system id."""
         query = """
             SELECT sigma_one, sigma_two, ordinal
             FROM functions_dim_1_nf WHERE function_id = ?
@@ -242,19 +247,23 @@ class SqliteConnector(DadsConnector):
         return self.construct_label(result) if result else None
 
     def get_graph_data(self, graph_id: Any) -> Optional[dict[str, Any]]:
+        """Return graph data for a portrait graph id."""
         query = "SELECT * FROM graphs_dim_1_nf WHERE graph_id = ?"
         result = self.try_query(query, (graph_id,), fetch="one")
         return self._decode_graph_fields(result) if result else None
 
     def get_all_systems(self) -> list[dict[str, Any]]:
+        """Return every dynamical system row."""
         rows = self.try_query("SELECT * FROM functions_dim_1_nf", fetch="all") or []
         return [self._decode_function_fields(row) for row in rows]
 
     def get_all_families(self) -> list[dict[str, Any]]:
+        """Return every family row."""
         rows = self.try_query("SELECT * FROM families_dim_1_nf", fetch="all") or []
         return [self._decode_family_fields(row) for row in rows]
 
     def get_system(self, function_id: Any) -> dict[str, Any]:
+        """Return full details for one dynamical system."""
         query = """
             SELECT f.base_field_label AS functions_base_field_label,
                 f.function_id, f.degree, f.base_field_label, f.base_field_degree,
@@ -305,6 +314,7 @@ class SqliteConnector(DadsConnector):
     def get_filtered_systems(
         self, filters: dict[str, Any]
     ) -> tuple[list[list[Any]], Any]:
+        """Return search result rows and a statistics value for the filters."""
         where_sql, params = self.build_where_text(filters)
         stats = self.get_statistics(filters)
         fragment = self._where_fragment(where_sql)
@@ -338,6 +348,7 @@ class SqliteConnector(DadsConnector):
         )
 
     def get_selected_systems(self, labels: list[str]) -> list[dict[str, Any]]:
+        """Return systems whose labels appear in the given list."""
         if not labels:
             return []
         placeholders = ", ".join("?" * len(labels))
@@ -357,6 +368,7 @@ class SqliteConnector(DadsConnector):
         return where_sql or ""
 
     def get_statistics(self, filters: dict[str, Any]) -> Any:
+        """Return the count of systems matching the search filters."""
         where_sql, params = self.build_where_text(filters)
         fragment = self._where_fragment(where_sql)
         query = f"""
@@ -372,6 +384,7 @@ class SqliteConnector(DadsConnector):
         return 0
 
     def get_family(self, family_id: Any) -> Optional[dict[str, Any]]:
+        """Return one family record and its citation text."""
         query = """
             SELECT familiesTable.*,
                 citationsTable.citation
@@ -396,6 +409,7 @@ class SqliteConnector(DadsConnector):
         return self._decode_family_fields(result) if result else result
 
     def get_filtered_families(self, filters: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return families matching the filter object."""
         where_sql, params = self.build_where_text(filters)
         query = f"SELECT * FROM families_dim_1_nf {self._where_fragment(where_sql)}"
         rows = self.try_query(query, params, fetch="all") or []
@@ -474,6 +488,7 @@ class SqliteConnector(DadsConnector):
     def build_where_text(
         self, filters: dict[str, Any]
     ) -> tuple[Any, list[Any]]:
+        """Build a SQL WHERE fragment and bound parameters from search filters."""
         active_filters: dict[str, Any] = {}
         for key, value in filters.items():
             if value and value != [] and not (
