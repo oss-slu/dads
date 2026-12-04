@@ -186,3 +186,19 @@ SHA-256 of the normalized payload, and a 20-row preview.
 **Re-capture only when a change is meant to alter API output.** PRs that
 update golden files must list which cases changed and why. Do not re-capture to
 paper over bugs unless the bug fix is intentional.
+
+## Refresh pipeline (`refresh_snapshot.py`)
+
+Rebuilds `dads.sqlite` for offline packaging in one command: build from
+Postgres, verify against Postgres, then start a temporary backend that reads
+the new file and run the golden API checks against it. Stops at the first
+failure and prints the file's versions for the installer handoff.
+
+```bash
+python scripts/refresh_snapshot.py --data-version 2026.12.1
+```
+
+Run `python scripts/refresh_snapshot.py --help` for options.
+
+See [`docs/snapshot-handoff.md`](../docs/snapshot-handoff.md) for when to bump
+versions, manual steps, and how to hand off `dads.sqlite` to the installer build.
